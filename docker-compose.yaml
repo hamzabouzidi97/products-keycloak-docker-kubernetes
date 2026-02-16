@@ -1,0 +1,140 @@
+services:
+  # ============================================
+  # DATABASES
+  # ============================================
+  postgres-core:
+    image: postgres:15.10-bookworm
+    container_name: ecommerce-core-db
+    restart: always
+    environment:
+      POSTGRES_DB: core_db
+      POSTGRES_USER: core_user
+      POSTGRES_PASSWORD: ${POSTGRES_CORE_PASSWORD:-core_pass}
+    ports:
+      - "5432:5432"
+    volumes:
+      - postgres_core_data:/var/lib/postgresql/data
+    networks:
+      - ecommerce-network
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U core_user -d core_db"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+  postgres-keycloak:
+    image: postgres:15.10-bookworm
+    container_name: ecommerce-keycloak-db
+    restart: always
+    environment:
+      POSTGRES_DB: keycloak_db
+      POSTGRES_USER: keycloak_user
+      POSTGRES_PASSWORD: ${POSTGRES_KEYCLOAK_PASSWORD:-keycloak_pass}
+    ports:
+      - "5433:5432"
+    volumes:
+      - postgres_keycloak_data:/var/lib/postgresql/data
+    networks:
+      - ecommerce-network
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U keycloak_user -d keycloak_db"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+  # ============================================
+  # KEYCLOAK
+  # ============================================
+  keycloak:
+    image: quay.io/keycloak/keycloak:26.0.5
+    container_name: ecommerce-keycloak
+    restart: always
+    command: start-dev
+    environment:
+      KC_DB: postgres
+      KC_DB_URL: jdbc:postgresql://postgres-keycloak:5432/keycloak_db
+      KC_DB_USERNAME: keycloak_user
+      KC_DB_PASSWORD: ${POSTGRES_KEYCLOAK_PASSWORD:-keycloak_pass}
+      KEYCLOAK_ADMIN: admin
+      KEYCLOAK_ADMIN_PASSWORD: ${KEYCLOAK_ADMIN_PASSWORD:-admin123}
+      KC_HTTP_PORT: 8080
+      KC_HOSTNAME_STRICT: false
+      KC_HOSTNAME_STRICT_HTTPS: false
+      KC_HTTP_ENABLED: true
+    ports:
+      - "8180:8080"
+    networks:
+      - ecommerce-network
+    depends_on:
+      postgres-keycloak:
+        condition: service_healthy
+
+  # ============================================
+  # MICROSERVICES
+  # ============================================
+  iam-service:
+    build:
+      context: .
+      dockerfile: iam/Dockerfile
+    container_name: ecommerce-iam-service
+    restart: always
+    environment:
+      SPRING_PROFILES_ACTIVE: docker
+      KEYCLOAK_ADMIN_CLIENT_SECRET: ${KEYCLOAK_ADMIN_CLIENT_SECRET}
+      SPRING_DATASOURCE_PASSWORD: ${POSTGRES_CORE_PASSWORD:-core_pass}
+    ports:
+      - "8081:8081"
+    networks:
+      - ecommerce-network
+    depends_on:
+      postgres-core:
+        condition: service_healthy
+      keycloak:
+        condition: service_started
+    healthcheck:
+      test: ["CMD-SHELL", "wget --no-verbose --tries=1 --spider http://localhost:8081/iam/actuator/health || exit 1"]
+      interval: 30s
+      timeout: 10s
+      retries: 5
+      start_period: 120s
+
+  core-service:
+    build:
+      context: .
+      dockerfile: core/Dockerfile
+    container_name: ecommerce-core-service
+    restart: always
+    environment:
+      SPRING_PROFILES_ACTIVE: docker
+      SPRING_DATASOURCE_PASSWORD: ${POSTGRES_CORE_PASSWORD:-core_pass}
+    ports:
+      - "8082:8082"
+    networks:
+      - ecommerce-network
+    depends_on:
+      keycloak:
+        condition: service_started
+      iam-service:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD-SHELL", "wget --no-verbose --tries=1 --spider http://localhost:8082/core/actuator/health || exit 1"]
+      interval: 30s
+      timeout: 10s
+      retries: 5
+      start_period: 120s
+
+# ============================================
+# VOLUMES
+# ============================================
+volumes:
+  postgres_core_data:
+    driver: local
+  postgres_keycloak_data:
+    driver: local
+
+# ============================================
+# NETWORKS
+# ============================================
+networks:
+  ecommerce-network:
+    driver: bridge

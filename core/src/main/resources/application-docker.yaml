@@ -1,0 +1,14 @@
+spring:
+  datasource:
+    url: jdbc:postgresql://postgres-core:5432/core_db
+  security:
+    oauth2:
+      resourceserver:
+        jwt:
+          issuer-uri: http://keycloak:8080/realms/ecommerce
+  jpa:
+    show-sql: false
+
+iam:
+  service:
+    url: http://iam-service:8081/iam
